@@ -3,6 +3,7 @@ const http = require('http');
 const path = require('path');
 const fs = require('fs');
 const { Server } = require('socket.io');
+const { MongoClient } = require('mongodb');
 
 const app = express();
 const publicDir = fs.existsSync(path.join(__dirname, 'index.html'))
@@ -29,10 +30,15 @@ const RESIDUAL_GLOW_MS = 4 * 60 * 60 * 1000;
 const SOLO_WAIT_MS = 10 * 1000;
 const MIN_LIGHT_DISTANCE = 18;
 const lightJar = [];
+let lightJarCount = 0;
+let stateCollection = null;
+let mongoClient = null;
+let lightJarUpdateQueue = Promise.resolve();
 let soloTimer = null;
 let soloSince = 0;
 let soloUserId = null;
 let soloGiftDelivered = false;
+let soloGiftInProgress = false;
 
 function emitLights() {
     io.emit('update_lights', Object.values(activeLights));
@@ -51,7 +57,35 @@ function activeUserIds() {
 }
 
 function emitLightJarState() {
-    io.emit('light-jar-state', { count: lightJar.length });
+    io.emit('light-jar-state', { count: lightJarCount });
+}
+
+function updateLightJarCount(change) {
+    const operation = lightJarUpdateQueue.then(async () => {
+        if (stateCollection) {
+            const filter = change < 0
+                ? { _id: 'starlight-jar', count: { $gt: 0 } }
+                : { _id: 'starlight-jar' };
+            const state = await stateCollection.findOneAndUpdate(
+                filter,
+                { $inc: { count: change } },
+                { returnDocument: 'after', includeResultMetadata: false }
+            );
+            if (!state) {
+                if (change > 0) throw new Error('MongoDB 中找不到星光儲蓄罐狀態。');
+                return false;
+            }
+            lightJarCount = state.count;
+        } else {
+            if (lightJarCount + change < 0) return false;
+            lightJarCount += change;
+        }
+
+        emitLightJarState();
+        return true;
+    });
+    lightJarUpdateQueue = operation.then(() => undefined, () => undefined);
+    return operation;
 }
 
 function getLightPosition() {
@@ -100,22 +134,44 @@ io.use((socket, next) => {
     next();
 });
 
-function deliverStoredGlow() {
-    if (soloGiftDelivered || !soloUserId || Date.now() - soloSince < SOLO_WAIT_MS) return;
+async function deliverStoredGlow() {
+    if (soloGiftDelivered || soloGiftInProgress || !soloUserId || Date.now() - soloSince < SOLO_WAIT_MS) return;
     if (activeUserIds().length !== 1 || activeUserIds()[0] !== soloUserId) return;
 
     const glowIndex = lightJar.findIndex((glow) => glow.donorId !== soloUserId);
-    if (glowIndex === -1) return;
+    const hasAnonymousGlow = glowIndex === -1 && lightJarCount > lightJar.length;
+    if (glowIndex === -1 && !hasAnonymousGlow) return;
 
-    const light = activeLights[soloUserId];
+    const targetId = soloUserId;
+    const targetSince = soloSince;
+    const light = activeLights[targetId];
     if (!light) return;
 
-    lightJar.splice(glowIndex, 1);
-    light.brightness = Math.min(2.5, (light.brightness || 1) + 0.8);
-    soloGiftDelivered = true;
-    emitLightJarState();
-    emitLights();
-    io.emit('solo-light-boost', { targetId: soloUserId });
+    soloGiftInProgress = true;
+    try {
+        const updated = await updateLightJarCount(-1);
+        if (!updated) return;
+        if (
+            soloUserId !== targetId
+            || soloSince !== targetSince
+            || activeUserIds().length !== 1
+            || activeUserIds()[0] !== targetId
+            || activeLights[targetId] !== light
+        ) {
+            await updateLightJarCount(1);
+            return;
+        }
+
+        if (glowIndex !== -1) lightJar.splice(glowIndex, 1);
+        light.brightness = Math.min(2.5, (light.brightness || 1) + 0.8);
+        soloGiftDelivered = true;
+        emitLights();
+        io.emit('solo-light-boost', { targetId });
+    } catch (error) {
+        console.error('無法更新星光儲蓄罐數量:', error);
+    } finally {
+        soloGiftInProgress = false;
+    }
 }
 
 function refreshSoloPresence() {
@@ -164,7 +220,7 @@ io.on('connection', (socket) => {
         activeLights[visitorId] = visitorLight;
     }
     emitLights();
-    socket.emit('light-jar-state', { count: lightJar.length });
+    socket.emit('light-jar-state', { count: lightJarCount });
     refreshSoloPresence();
 
     socket.on('click_light', ({ targetId } = {}) => {
@@ -184,9 +240,15 @@ io.on('connection', (socket) => {
     });
 
     socket.on('deposit-light', () => {
-        lightJar.push({ donorId: visitorId, createdAt: Date.now() });
-        emitLightJarState();
-        deliverStoredGlow();
+        updateLightJarCount(1)
+            .then((updated) => {
+                if (!updated) return;
+                lightJar.push({ donorId: visitorId, createdAt: Date.now() });
+                deliverStoredGlow();
+            })
+            .catch((error) => {
+                console.error('無法存入星光儲蓄罐:', error);
+            });
     });
 
     socket.on('disconnect', () => {
@@ -221,6 +283,37 @@ io.on('connection', (socket) => {
 });
 
 const PORT = process.env.PORT || 3000;
-server.listen(PORT, () => {
-    console.log(`微光港灣病房地圖服務已在 Port ${PORT} 溫暖啟動...`);
+
+async function startServer() {
+    if (process.env.MONGODB_URI) {
+        mongoClient = new MongoClient(process.env.MONGODB_URI);
+        await mongoClient.connect();
+        stateCollection = mongoClient.db('harbour_corner').collection('app_state');
+        const state = await stateCollection.findOneAndUpdate(
+            { _id: 'starlight-jar' },
+            { $setOnInsert: { count: 0 } },
+            { upsert: true, returnDocument: 'after', includeResultMetadata: false }
+        );
+        if (!state || typeof state.count !== 'number' || state.count < 0) {
+            throw new Error('MongoDB 中的星光儲蓄罐數量無效。');
+        }
+        lightJarCount = state.count;
+        console.log('已從 MongoDB 載入星光儲蓄罐數量。');
+    } else {
+        console.log('未設定 MONGODB_URI，星光儲蓄罐將使用記憶體儲存。');
+    }
+
+    server.listen(PORT, () => {
+        console.log(`微光港灣病房地圖服務已在 Port ${PORT} 溫暖啟動...`);
+    });
+}
+
+startServer().catch(async (error) => {
+    if (mongoClient) {
+        await mongoClient.close().catch((closeError) => {
+            console.error('關閉 MongoDB 連線時發生錯誤:', closeError);
+        });
+    }
+    console.error('無法初始化星光儲蓄罐，伺服器未啟動:', error);
+    process.exitCode = 1;
 });
