@@ -478,8 +478,8 @@
 
         @media (max-width: 600px) {
             .companion-toast {
-                top: auto;
-                bottom: calc(82px + env(safe-area-inset-bottom, 0px));
+                top: calc(var(--companion-toast-anchor-top, 10px) + 14px);
+                bottom: auto;
             }
         }
 
@@ -1173,6 +1173,11 @@
 
         function showCompanionToast(messageKey, duration = 5000) {
             const toast = document.getElementById('companion-toast');
+            const jarRect = document.getElementById('light-jar').getBoundingClientRect();
+            toast.style.setProperty(
+                '--companion-toast-anchor-top',
+                `${jarRect.height ? jarRect.bottom : 10}px`
+            );
             activeToastKey = messageKey;
             toast.textContent = translate(messageKey);
             toast.classList.add('visible');
