@@ -1201,21 +1201,58 @@
 
         const lonelyContainer = document.getElementById('lonely-lights-container');
         const lightDotBottomInset = 46;
+        const landscapeDotClearance = 34;
 
         function positionLightDots() {
-            const containerHeight = lonelyContainer.clientHeight;
-            const maxTop = Math.max(0, containerHeight - lightDotBottomInset);
+            const containerRect = lonelyContainer.getBoundingClientRect();
+            if (!containerRect.height) return;
 
-            Object.values(lightElements).forEach((dot) => {
+            const dots = Object.values(lightElements);
+            const isCompactLandscape = window.matchMedia(
+                '(orientation: landscape) and (max-height: 550px) and (max-width: 900px)'
+            ).matches;
+
+            if (isCompactLandscape) {
+                const jarBottom = document.getElementById('light-jar').getBoundingClientRect().bottom;
+                const navTop = document.querySelector('.nav-bar').getBoundingClientRect().top;
+                let safeTop = jarBottom + 20 + landscapeDotClearance;
+                let safeBottom = navTop - 80 - landscapeDotClearance;
+
+                if (safeBottom < safeTop) {
+                    safeTop = (jarBottom + 20 + navTop - 80) / 2;
+                    safeBottom = safeTop;
+                }
+
+                dots.forEach((dot) => {
+                    const y = Number(dot.dataset.y);
+                    if (!Number.isFinite(y)) return;
+
+                    const yPercent = Math.max(0, Math.min(100, y));
+                    const top = dot.dataset.isSelf === 'true'
+                        ? (safeTop + safeBottom) / 2
+                        : safeTop + (safeBottom - safeTop) * yPercent / 100;
+                    dot.style.transition = 'none';
+                    dot.style.top = `${top - containerRect.top}px`;
+                });
+
+                // Apply the landscape coordinates before restoring light animations.
+                void lonelyContainer.offsetHeight;
+                dots.forEach((dot) => dot.style.removeProperty('transition'));
+                return;
+            }
+
+            const maxTop = Math.max(0, containerRect.height - lightDotBottomInset);
+            dots.forEach((dot) => {
                 const y = Number(dot.dataset.y);
                 if (!Number.isFinite(y)) return;
 
                 const yPercent = Math.max(0, Math.min(100, y));
-                dot.style.top = `${Math.min(yPercent / 100 * containerHeight, maxTop)}px`;
+                dot.style.top = `${Math.min(yPercent / 100 * containerRect.height, maxTop)}px`;
             });
         }
 
         window.addEventListener('resize', positionLightDots);
+        window.addEventListener('orientationchange', () => requestAnimationFrame(positionLightDots));
 
         socket.on('update_lights', (lightsArray) => {
             lonelyContainer.innerHTML = '';
@@ -1227,6 +1264,7 @@
                     + `${isCurrentUser && hasReceivedSoloGift ? ' blessed' : ''}`;
                 dot.style.left = `${light.x}%`;
                 dot.dataset.y = light.y;
+                dot.dataset.isSelf = String(isCurrentUser);
                 dot.style.setProperty('--light-brightness', light.brightness || 0.45);
 
                 if (isCurrentUser) {
