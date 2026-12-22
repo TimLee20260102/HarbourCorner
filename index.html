@@ -175,6 +175,28 @@
             opacity: 1;
         }
 
+        .release-wisdom {
+            position: fixed;
+            z-index: 6;
+            top: 50%;
+            left: 50%;
+            width: max-content;
+            max-width: calc(100vw - 40px);
+            color: rgba(232, 220, 190, 0.78);
+            font-size: 1rem;
+            line-height: 1.6;
+            text-align: center;
+            text-shadow: 0 0 18px rgba(238, 220, 130, 0.28);
+            opacity: 0;
+            pointer-events: none;
+            transform: translate(-50%, -50%);
+            transition: opacity 0.9s ease;
+        }
+
+        .release-wisdom.visible {
+            opacity: 1;
+        }
+
         .cave-container.is-releasing #inputArea,
         .cave-container.is-releasing + #btn {
             visibility: hidden;
@@ -476,6 +498,18 @@
             transform: translate(-50%, 0);
         }
 
+        .companion-toast-main,
+        .companion-toast-subtitle {
+            display: block;
+        }
+
+        .companion-toast-subtitle {
+            margin-top: 4px;
+            color: #d7c78e;
+            font-size: 0.78rem;
+            line-height: 1.4;
+        }
+
         @media (max-width: 600px) {
             .companion-toast {
                 top: calc(var(--companion-toast-anchor-top, 10px) + 14px);
@@ -693,8 +727,12 @@
         <button class="nav-item active" type="button" onclick="switchPage('lonely-page')" data-i18n="navLanterns"></button>
         <button class="nav-item" type="button" onclick="switchPage('cave-page')" data-i18n="navHollow"></button>
     </div>
-    <div id="companion-toast" class="companion-toast" role="status" aria-live="polite"></div>
+    <div id="companion-toast" class="companion-toast" role="status" aria-live="polite">
+        <span id="companion-toast-main" class="companion-toast-main"></span>
+        <span id="companion-toast-subtitle" class="companion-toast-subtitle"></span>
+    </div>
     <div id="release-message" class="release-message" role="status" aria-live="polite" aria-hidden="true" data-i18n="releaseMessage"></div>
+    <div id="release-wisdom" class="release-wisdom" role="status" aria-live="polite" aria-hidden="true"></div>
 
     <!-- 📡 引入 Socket.io 與核心腳本 -->
     <script src="/socket.io/socket.io.js"></script>
@@ -777,6 +815,17 @@
             }
         };
 
+        // Add future encouragement lines to this array.
+        const encouragementLines = [
+            '風浪總有停歇時，今晚先好好停泊。',
+            '允許自己偶爾慢下來，這也是前行的節奏。',
+            '過去了的，就交給夜風吧。'
+        ];
+
+        function pickEncouragementLine() {
+            return encouragementLines[Math.floor(Math.random() * encouragementLines.length)];
+        }
+
         function detectLanguage() {
             const savedLanguage = localStorage.getItem('harbourCornerLanguage');
             if (Object.prototype.hasOwnProperty.call(translations, savedLanguage)) return savedLanguage;
@@ -792,6 +841,7 @@
         let hasReceivedSoloGift = false;
         let activeToastKey = null;
         let toastTimer;
+        let releaseWisdomTimer;
         let soundEnabled = localStorage.getItem('hc_sound_enabled') === 'true';
         let audioContext = null;
 
@@ -884,7 +934,7 @@
 
             updateDynamicLightLabels();
             if (activeToastKey) {
-                document.getElementById('companion-toast').textContent = translate(activeToastKey);
+                document.getElementById('companion-toast-main').textContent = translate(activeToastKey);
             }
             if (persist) localStorage.setItem('harbourCornerLanguage', language);
         }
@@ -1102,6 +1152,7 @@
             const caveContainer = document.querySelector('.cave-container');
             const releaseButton = document.getElementById('btn');
             const releaseMessage = document.getElementById('release-message');
+            const releaseWisdom = document.getElementById('release-wisdom');
             const finishRelease = () => {
                 caveContainer.classList.remove('is-releasing');
                 input.disabled = false;
@@ -1109,13 +1160,25 @@
                 releaseMessage.classList.remove('visible');
                 releaseMessage.setAttribute('aria-hidden', 'true');
             };
+            clearTimeout(releaseWisdomTimer);
+            releaseWisdom.classList.remove('visible');
+            releaseWisdom.setAttribute('aria-hidden', 'true');
             caveContainer.classList.add('is-releasing');
             input.disabled = true;
             releaseButton.disabled = true;
             releaseMessage.textContent = translate('releaseMessage');
             releaseMessage.removeAttribute('aria-hidden');
             releaseMessage.classList.add('visible');
-            if (!releaseAsSand(input, finishRelease)) {
+            if (!releaseAsSand(input, () => {
+                finishRelease();
+                releaseWisdom.textContent = pickEncouragementLine();
+                releaseWisdom.removeAttribute('aria-hidden');
+                requestAnimationFrame(() => releaseWisdom.classList.add('visible'));
+                releaseWisdomTimer = setTimeout(() => {
+                    releaseWisdom.classList.remove('visible');
+                    releaseWisdom.setAttribute('aria-hidden', 'true');
+                }, 5500);
+            })) {
                 finishRelease();
                 return;
             }
@@ -1179,7 +1242,8 @@
                 `${jarRect.height ? jarRect.bottom : 10}px`
             );
             activeToastKey = messageKey;
-            toast.textContent = translate(messageKey);
+            document.getElementById('companion-toast-main').textContent = translate(messageKey);
+            document.getElementById('companion-toast-subtitle').textContent = pickEncouragementLine();
             toast.classList.add('visible');
             clearTimeout(toastTimer);
             toastTimer = setTimeout(() => {
@@ -1209,7 +1273,7 @@
 
                 vibrate([80, 45, 80]);
                 playGentleChime();
-                showCompanionToast('soloToast', 4000);
+                showCompanionToast('soloToast', 5500);
             };
 
             if (target && document.getElementById('lonely-page').classList.contains('active')) {
