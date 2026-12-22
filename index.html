@@ -476,6 +476,13 @@
             transform: translate(-50%, 0);
         }
 
+        @media (max-width: 600px) {
+            .companion-toast {
+                top: auto;
+                bottom: calc(82px + env(safe-area-inset-bottom, 0px));
+            }
+        }
+
         .flying-glow {
             position: fixed;
             z-index: 19;
@@ -1197,7 +1204,7 @@
 
                 vibrate([80, 45, 80]);
                 playGentleChime();
-                showCompanionToast('soloToast', 20000);
+                showCompanionToast('soloToast', 4000);
             };
 
             if (target && document.getElementById('lonely-page').classList.contains('active')) {
