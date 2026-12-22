@@ -461,6 +461,17 @@
             }
         }
 
+        @media (orientation: landscape) and (max-height: 550px) and (max-width: 900px) {
+            #lonely-page .lonely-header {
+                gap: 4px;
+                padding: 8px 16px 4px;
+            }
+
+            #lonely-page .glimmer-guide {
+                display: none;
+            }
+        }
+
         .light-jar:hover {
             background: rgba(43, 42, 31, 0.9);
             box-shadow: 0 0 22px rgba(238, 220, 130, 0.18);
@@ -1002,6 +1013,7 @@
             document.querySelectorAll('.nav-item').forEach(n => n.classList.remove('active'));
 
             document.getElementById(pageId).classList.add('active');
+            if (pageId === 'lonely-page') positionLightDots();
 
             // 讓對應的導航按鈕高亮
             if (pageId === 'lonely-page') document.querySelectorAll('.nav-item')[0].classList.add('active');
@@ -1188,6 +1200,23 @@
         });
 
         const lonelyContainer = document.getElementById('lonely-lights-container');
+        const lightDotBottomInset = 46;
+
+        function positionLightDots() {
+            const containerHeight = lonelyContainer.clientHeight;
+            const maxTop = Math.max(0, containerHeight - lightDotBottomInset);
+
+            Object.values(lightElements).forEach((dot) => {
+                const y = Number(dot.dataset.y);
+                if (!Number.isFinite(y)) return;
+
+                const yPercent = Math.max(0, Math.min(100, y));
+                dot.style.top = `${Math.min(yPercent / 100 * containerHeight, maxTop)}px`;
+            });
+        }
+
+        window.addEventListener('resize', positionLightDots);
+
         socket.on('update_lights', (lightsArray) => {
             lonelyContainer.innerHTML = '';
             lightElements = {};
@@ -1197,7 +1226,7 @@
                 dot.className = `light-dot${light.status === 'residual' ? ' residual' : ''}`
                     + `${isCurrentUser && hasReceivedSoloGift ? ' blessed' : ''}`;
                 dot.style.left = `${light.x}%`;
-                dot.style.top = `${light.y}%`;
+                dot.dataset.y = light.y;
                 dot.style.setProperty('--light-brightness', light.brightness || 0.45);
 
                 if (isCurrentUser) {
@@ -1222,6 +1251,7 @@
                 lonelyContainer.appendChild(dot);
                 lightElements[light.id] = dot;
             });
+            positionLightDots();
             updateDynamicLightLabels();
         });
 
